@@ -102,7 +102,14 @@ final class Sink_Admin {
 
 			case 'heartbeat_now':
 				$tab    = 'maintenance';
+				// A person pressing this is the recovery path when the sink has
+				// given up on its own, so it may skip much further (0.8.7).
+				$wider = static function () {
+					return 1000;
+				};
+				add_filter( 'godmode_offsite_resync_budget', $wider );
 				$result = $this->audit->write_heartbeat( array( 'manual' => true ) );
+				remove_filter( 'godmode_offsite_resync_budget', $wider );
 				$notice = is_wp_error( $result )
 					? array( 'type' => 'error', 'message' => __( 'The heartbeat did not get through: ', 'ai-godmode' ) . $result->get_error_message() )
 					: array( 'type' => 'success', 'message' => __( 'Heartbeat written to the off-site log. The whole path works right now.', 'ai-godmode' ) );
@@ -123,8 +130,7 @@ final class Sink_Admin {
 				// The chain state goes too. A site that reconnects later starts
 				// a fresh chain rather than claiming a sequence number its new
 				// bucket has never seen.
-				$this->settings->set( 'cf_seq', 0 );
-				$this->settings->set( 'cf_last_hash', '' );
+				( new Cloudflare_Sink( $this->settings ) )->reset_position();
 				$this->audit->write_event( 'offsite_sink_disconnected' );
 				$notice = array(
 					'type'    => 'success',

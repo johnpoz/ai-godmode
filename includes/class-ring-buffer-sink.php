@@ -94,6 +94,30 @@ final class Ring_Buffer_Sink implements I_Audit_Sink {
 		return true;
 	}
 
+	/**
+	 * Stamp and write as one step under a lock, from fresh reads (0.8.7).
+	 * Without it, two requests at once could take the same local number and
+	 * the later write would drop the earlier record from the buffer.
+	 *
+	 * @return array{status:true|\WP_Error, record:array|null}
+	 */
+	public function append( array $body ): array {
+		$out = Lock::run(
+			'local',
+			function () use ( $body ): array {
+				wp_cache_delete( self::OPT_SEQ, 'options' );
+				wp_cache_delete( self::OPT_LOG, 'options' );
+				$record = $this->stamp( $body );
+				return array( 'status' => $this->send( $record ), 'record' => $record );
+			},
+			10
+		);
+		if ( is_wp_error( $out ) ) {
+			return array( 'status' => new \WP_Error( 'godmode_audit_local_failed', 'Local audit buffer: ' . $out->get_error_message() ), 'record' => null );
+		}
+		return $out;
+	}
+
 	public function clear(): void {
 		delete_option( self::OPT_LOG );
 	}
