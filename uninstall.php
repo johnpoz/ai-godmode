@@ -11,7 +11,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-foreach ( array( 'godmode_armed', 'godmode_enabled_abilities', 'godmode_settings', 'godmode_audit_log', 'godmode_audit_seq' ) as $godmode_option ) {
+foreach ( array( 'godmode_armed', 'godmode_enabled_abilities', 'godmode_settings', 'godmode_audit_log', 'godmode_audit_seq', 'godmode_cf_chain' ) as $godmode_option ) {
 	delete_option( $godmode_option );
 }
 

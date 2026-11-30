@@ -100,6 +100,24 @@ final class Scrub {
 			},
 			$text
 		);
+		if ( null === $text ) {
+			return null;
+		}
+		// Serialized pairs, as found in a database dump read back through
+		// fs-read (0.8.7), and this site's own known secrets by value.
+		$text = preg_replace_callback(
+			'/(s:\d+:\\\\?"([A-Za-z0-9_\-]{1,128})\\\\?";s:\d+:\\\\?")([^"\\\\]*+)/',
+			static function ( $m ) use ( $mark ) {
+				return Redactor::is_secret_leaf( $m[2] ) && '' !== $m[3] ? $m[1] . $mark : $m[0];
+			},
+			$text
+		);
+		if ( null === $text ) {
+			return null;
+		}
+		foreach ( self::known_secrets() as $secret ) {
+			$text = str_ireplace( array( $secret, bin2hex( $secret ) ), $mark, $text );
+		}
 		return is_string( $text ) ? $text : null;
 	}
 
@@ -205,8 +223,16 @@ final class Scrub {
 
 	/**
 	 * Scrub an associative row (database result): user_pass, activation keys,
-	 * denied option values, secret leaves inside serialized values, and any
-	 * cell that looks like a hash or token whatever its column is called.
+	 * denied option values, secret leaves inside serialized or JSON values
+	 * and inside fragments of them, cells holding this site's own known
+	 * secrets, and any cell that looks like a hash or token whatever its
+	 * column is called.
+	 *
+	 * Until 0.8.7 the serialized-value check ran only on columns literally
+	 * named option_value or meta_value. A renamed column (SELECT option_value
+	 * AS v), a SUBSTRING of a value, or a fragment came back raw, and on
+	 * 2026-11-30 that returned a site's off-site ingest key to an AI. Every
+	 * cell is now checked the same way whatever its column is called.
 	 */
 	public static function row( array $row ): array {
 		foreach ( $row as $col => $val ) {
@@ -221,9 +247,14 @@ final class Scrub {
 		if ( isset( $row['meta_key'], $row['meta_value'] ) && Redactor::is_denied_key( (string) $row['meta_key'] ) ) {
 			$row['meta_value'] = self::MARK;
 		}
+		$known = self::known_secrets();
 		foreach ( $row as $col => $val ) {
 			$c = strtolower( (string) $col );
 			if ( ! is_string( $val ) || self::MARK === $val ) {
+				continue;
+			}
+			if ( self::holds_known_secret( $val, $known ) ) {
+				$row[ $col ] = self::MARK;
 				continue;
 			}
 			// Identifier columns (option_name, meta_key, post_name, guid) hold
@@ -231,11 +262,110 @@ final class Scrub {
 			// skips them and applies to every other column, alias or not.
 			if ( ! preg_match( '/(_name|_key|_slug|_login|_nicename|_url|guid)$/', $c ) && self::looks_secret( $val ) ) {
 				$row[ $col ] = self::MARK;
-			} elseif ( in_array( $c, array( 'option_value', 'meta_value' ), true ) ) {
-				$row[ $col ] = self::stored_value( $val );
+				continue;
 			}
+			// A whole value that decoded and had something masked keeps its
+			// structure; anything else is searched as a fragment as well.
+			$whole       = self::stored_value( $val );
+			$row[ $col ] = $whole !== $val ? $whole : self::fragment( $val );
 		}
 		return $row;
+	}
+
+	/**
+	 * Mask secret-named pairs inside text that is a piece of a serialized or
+	 * JSON value rather than a whole one: s:13:"cf_ingest_key";s:64:"...",
+	 * "api_key":"...", and name=value (password=..., token=...). The masked fragment is no longer valid
+	 * serialized data, which does not matter: a fragment never was.
+	 */
+	public static function fragment( string $text ): string {
+		$mark = self::MARK;
+		$out  = preg_replace_callback(
+			'/(s:\d+:"([A-Za-z0-9_\-]{1,128})";s:\d+:")([^"]*)/',
+			static function ( $m ) use ( $mark ) {
+				return Redactor::is_secret_leaf( $m[2] ) && '' !== $m[3] ? $m[1] . $mark : $m[0];
+			},
+			$text
+		);
+		if ( null === $out ) {
+			return $mark;
+		}
+		$out = preg_replace_callback(
+			'/(\\\\?"([A-Za-z0-9_\-]{1,128})\\\\?"\s*:\s*\\\\?")([^"\\\\]*+)/',
+			static function ( $m ) use ( $mark ) {
+				return Redactor::is_secret_leaf( $m[2] ) && '' !== $m[3] ? $m[1] . $mark : $m[0];
+			},
+			$out
+		);
+		if ( null === $out ) {
+			return $mark;
+		}
+		$out = preg_replace_callback(
+			'/(\b([A-Za-z0-9_\-]{1,128})\s*=\s*)([^\s&;,]+)/',
+			static function ( $m ) use ( $mark ) {
+				// The stricter name test here: prose says "key=value" often.
+				return Redactor::is_denied_key( $m[2] ) ? $m[1] . $mark : $m[0];
+			},
+			$out
+		);
+		return null === $out ? $mark : $out;
+	}
+
+	/**
+	 * This site's own secrets, by value. Name-based checks are defeated by
+	 * any SQL that renames, cuts or re-encodes; a value check is not. The
+	 * off-site ingest key is the one that matters: it is the credential a
+	 * compromised site would use to fill its own audit log with noise.
+	 * Extend with the godmode_known_secrets filter.
+	 *
+	 * @return string[]
+	 */
+	public static function known_secrets(): array {
+		$found = array();
+		$all   = get_option( Settings::OPT_SETTINGS, array() );
+		if ( is_array( $all ) && is_string( $all['cf_ingest_key'] ?? null ) && strlen( $all['cf_ingest_key'] ) >= 16 ) {
+			$found[] = $all['cf_ingest_key'];
+		}
+		$found = (array) apply_filters( 'godmode_known_secrets', $found );
+		return array_values( array_filter( array_map( 'strval', $found ), static function ( $v ) {
+			return strlen( $v ) >= 16;
+		} ) );
+	}
+
+	/**
+	 * True when $value contains any 16-character piece of a known secret,
+	 * as is, in hex (either case) or in base64. Sixteen characters of a
+	 * 64-character key is a quarter of it, which is already too much to hand
+	 * out, and short enough that SUBSTRING cannot slip under it.
+	 *
+	 * @param string[] $known
+	 */
+	public static function holds_known_secret( string $value, array $known ): bool {
+		if ( empty( $known ) || strlen( $value ) < 16 ) {
+			return false;
+		}
+		$hay = strtolower( $value );
+		foreach ( $known as $secret ) {
+			foreach ( array( strtolower( $secret ), bin2hex( $secret ) ) as $form ) {
+				for ( $i = 0, $n = strlen( $form ) - 16; $i <= $n; $i++ ) {
+					if ( false !== strpos( $hay, substr( $form, $i, 16 ) ) ) {
+						return true;
+					}
+				}
+			}
+			// Base64 of a larger value carries the secret at one of three
+			// alignments. Encode each, drop the first and last group (they mix
+			// in neighbouring bytes), and look for any 20-character run.
+			for ( $shift = 0; $shift < 3; $shift++ ) {
+				$b64 = substr( base64_encode( str_repeat( "\0", $shift ) . $secret ), 4, -4 ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Recognising an encoded secret, not obfuscating anything.
+				for ( $i = 0, $n = strlen( $b64 ) - 20; $i <= $n; $i += 4 ) {
+					if ( false !== strpos( $value, substr( $b64, $i, 20 ) ) ) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Cap a string, noting the original size. */

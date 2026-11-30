@@ -4,7 +4,7 @@ Tags: ai, mcp, abilities api, ai agents, administration
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 0.8.6
+Stable tag: 0.8.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -109,6 +109,10 @@ No. The only outbound request it ever makes is to the audit endpoint in your own
 
 Mutations refuse to run and return an error naming the reason. A caller that genuinely needs to proceed must pass `acknowledge_unlogged`, and that override is itself recorded, then pushed upstream as a gap marker when the log comes back. Reads are unaffected.
 
+= Changes are refused because "the off-site log already holds" this site's next numbers =
+
+The site lost count of its off-site log, usually because a request timed out after its record was stored. Since 0.8.7 the plugin skips past taken numbers on its own and records that it did. If it still refuses, go to Settings, AI Godmode, the Maintenance tab, and press Send a heartbeat now. If it shows an error, press it again until it says "Heartbeat written to the off-site log." Then retry. Nothing in the log is deleted or rewritten.
+
 == Screenshots ==
 
 1. The settings screen: the master arm switch and the Abilities tab, every ability with its own switch and a READ or WRITE badge.
@@ -117,6 +121,14 @@ Mutations refuse to run and return an error naming the reason. A caller that gen
 4. Measured on live sites: the tool list sent with every request fell 77 percent, and a five-task benchmark fell 54 to 60 percent with every answer correct.
 
 == Changelog ==
+
+= 0.8.7 =
+* Fixed: the off-site log could stop every change on a site with "The off-site log already holds records at this site's next two sequence numbers." The off-site counter lived inside the main settings option, and any settings save from a request that had loaded the settings earlier wrote an older number back. Two AI sessions working one site at once did exactly that. The counter now has its own option, and a database lock is held while a record is numbered, sent and counted, so two requests cannot take the same number and a settings save cannot move it.
+* Fixed: settings saves now read the stored settings fresh, under a lock, so one save can no longer undo another (a key rotation included).
+* Fixed: a database write statement from one session no longer winds back the audit counters while another session is logging.
+* Added: when the off-site log already holds the next numbers, the plugin skips past them on its own (up to 64) and writes a sequence_resync record naming the skipped numbers and the reason. If it still cannot record, the error tells the AI exactly what to ask a person to do: the Maintenance tab, Send a heartbeat now, pressed until it succeeds. That button now skips up to 1000 numbers. The Help tab and the reference ability say the same.
+* Fixed: the read-only database query could return a secret when the column was renamed, cut with SUBSTRING or returned as a fragment. Secret keys inside serialized or JSON fragments are now masked in every column, any cell holding this site's own off-site ingest key (raw, hex or base64, in whole or in part) is masked, and statements naming the plugin's own godmode_ options are refused, as they already were for writes. Database dumps read back through the file reader mask the key too.
+* Upgrading: the off-site position is copied once from the old settings on first use. No action needed.
 
 = 0.8.6 =
 * Added: under AI Engine, the tool drawer now hides AI Engine's own tools too. wp-find and wp-call reach them, running each one through AI Engine's own call path, so its access level, read-only connections, approvals, undo history and MCP logs all apply as for a direct call. Measured on a test site running AI Engine Pro: 36 tools listed instead of 162.

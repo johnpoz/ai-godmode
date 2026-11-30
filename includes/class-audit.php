@@ -244,12 +244,23 @@ final class Audit {
 			// in one log never depends on what another log did or did not
 			// receive. The seq reported back to the caller is the local one,
 			// because that is the number the admin screen shows.
-			$record = $sink->stamp( $body );
-			if ( ! $sink->is_remote() ) {
+			//
+			// Sinks with append() stamp, send and save their position as one
+			// step under a lock (0.8.7), so two requests at once cannot take
+			// the same number. A sink added through the filter may only have
+			// stamp() and send(), and still works the old way.
+			if ( method_exists( $sink, 'append' ) ) {
+				$out    = $sink->append( $body );
+				$result = $out['status'];
+				$record = $out['record'];
+			} else {
+				$record = $sink->stamp( $body );
+				$result = $sink->send( $record );
+			}
+			if ( ! $sink->is_remote() && is_array( $record ) ) {
 				$local_seq = (int) $record['seq'];
 			}
 
-			$result = $sink->send( $record );
 			if ( is_wp_error( $result ) && true === $status ) {
 				$status = $result;
 			}
