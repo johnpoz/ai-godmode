@@ -105,9 +105,11 @@ final class Find extends Base {
 		$query   = trim( (string) ( $input['query'] ?? '' ) );
 		$surface = new \AIGodmode\Surface( $plugin->settings, $plugin->registrar );
 		$always  = $surface->always_loaded();
-		// Under AI Engine, "listed" means what AI Engine itself offers this
-		// connection, not only this plugin's own ticks (0.9.0): AI Engine can
-		// leave an ability out (run-php without its Beast Mode, for one).
+		// Under AI Engine, "listed" means what AI Engine itself lists for
+		// this connection, not only this plugin's own ticks (0.9.0): AI
+		// Engine can leave an ability out (run-php without its Beast Mode,
+		// for one). An ability left out is still reachable through
+		// godmode/call; this plugin's own switches decide (John, 2026-12-09).
 		$aie     = \AIGodmode\Ai_Engine_Bridge::in_call() ? \AIGodmode\Ai_Engine_Bridge::listed_names() : null;
 		$matches = array();
 		$index   = array();
@@ -116,9 +118,8 @@ final class Find extends Base {
 			$family  = $class::family();
 			$tool    = \AIGodmode\Surface::tool_name_for_ability( $name );
 			$in_aie  = null === $aie || isset( $aie[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] );
-			$offered = $in_aie || ! $plugin->settings->is_active( $name ); // A switched-off one is simply off.
 			$listed  = $in_aie && $surface->is_loaded( $tool, $always );
-			$index[ $family ][] = $name . ( $offered ? ( $listed ? ' (listed)' : '' ) : ' (withheld by AI Engine)' );
+			$index[ $family ][] = $name . ( $listed ? ' (listed)' : '' );
 			if ( '' === $query || count( $matches ) >= self::MAX_RESULTS ) {
 				continue;
 			}
@@ -135,8 +136,8 @@ final class Find extends Base {
 				'purpose'      => self::purpose( (string) $def['description'] ),
 				'input_schema' => $def['input_schema'] ?? null,
 			);
-			if ( ! $offered ) {
-				$row['note'] = 'AI Engine does not offer this ability to this connection, so godmode/call refuses it here.';
+			if ( ! $in_aie && $plugin->settings->is_active( $name ) ) {
+				$row['note'] = 'AI Engine does not list this ability directly; run it through godmode/call.';
 			}
 			$matches[] = $row;
 		}
@@ -144,10 +145,7 @@ final class Find extends Base {
 		// their input schemas instead of guessing.
 		foreach ( self::foreign_abilities() as $name => $ability ) {
 			$tool   = \AIGodmode\Surface::tool_name_for_ability( $name );
-			if ( null !== $aie && ! isset( $aie[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] ) ) {
-				continue; // AI Engine does not offer it here, and call would refuse it.
-			}
-			$listed = $surface->is_loaded( $tool, $always );
+			$listed = ( null === $aie || isset( $aie[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] ) ) && $surface->is_loaded( $tool, $always );
 			$ns     = (string) strtok( $name, '/' );
 			$index[ 'other: ' . $ns ][] = $name . ( $listed ? ' (listed)' : '' );
 			if ( '' === $query || count( $matches ) >= self::MAX_RESULTS ) {
@@ -274,15 +272,9 @@ final class Call extends Base {
 				404
 			);
 		}
-		// AI Engine decides for itself which abilities a connection may use.
-		// Through AI Engine, call runs only what AI Engine would also offer
-		// directly, so this door is never a way around AI Engine's own
-		// switch (John's decision, 2026-12-09, before AI Engine 3.9.10 put
-		// code execution behind Beast Mode).
-		$refusal = self::connector_refusal( $name );
-		if ( null !== $refusal ) {
-			return $refusal;
-		}
+		// No connector refusal here: if anything allows an ability (this
+		// plugin's own switch, or the connector listing it), call runs it.
+		// John's decision, 2026-12-09, reversing 0.9.0's AI Engine rule.
 		$result = $ability->execute( self::empty_input_for( $ability, $args ) );
 		if ( is_wp_error( $result ) ) {
 			return $result;
@@ -317,33 +309,6 @@ final class Call extends Base {
 		}
 		$type = $schema['type'] ?? null;
 		return 'object' === $type || ( is_array( $type ) && in_array( 'object', $type, true ) ) ? array() : null;
-	}
-
-	/**
-	 * Refuse an ability AI Engine does not offer this connection. Null when
-	 * the call may go ahead: not through AI Engine, AI Engine offers it, or
-	 * it is one of this plugin's abilities that is switched off (its own
-	 * gate says so more usefully). When AI Engine's list cannot be read,
-	 * only run-php is refused.
-	 */
-	private static function connector_refusal( string $name ): ?\WP_Error {
-		if ( ! \AIGodmode\Ai_Engine_Bridge::in_call() ) {
-			return null;
-		}
-		$plugin = \AIGodmode\Plugin::instance();
-		if ( 0 === strpos( $name, GODMODE_NAMESPACE . '/' ) && ! $plugin->settings->is_active( $name ) ) {
-			return null;
-		}
-		$offered = \AIGodmode\Ai_Engine_Bridge::listed_names();
-		$hidden  = null === $offered ? 'godmode/run-php' === $name : ! isset( $offered[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] );
-		if ( ! $hidden ) {
-			return null;
-		}
-		return self::err(
-			'godmode_withheld_by_connector',
-			sprintf( 'AI Engine does not offer "%s" to this connection, so godmode/call will not run it either. Whether AI Engine offers it is a setting in AI Engine (for run-php, its Beast Mode); ask a site administrator rather than looking for another way in.', $name ),
-			403
-		);
 	}
 
 	/**

@@ -4,7 +4,7 @@ Tags: ai, mcp, abilities api, ai agents, administration
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.0
-Stable tag: 0.9.0
+Stable tag: 0.9.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -131,6 +131,9 @@ The site lost count of its off-site log, usually because a request timed out aft
 
 == Changelog ==
 
+= 0.9.1 =
+* Changed: godmode/call no longer refuses an ability because AI Engine leaves it out of its own tool list. If this plugin has the ability switched on, call runs it through any connector, run-php included. godmode/find still says when AI Engine does not list an ability directly, and now points to godmode/call for it.
+
 = 0.9.0 =
 * Fixed: AI Engine's undo tools stopped working through Connect WP when the compact tool list was on. The relay looks for mcp_list_changes and mcp_undo_change in the site's tool list before calling them, and the compact list could hide them. They, and mcp_ping, now stay listed whatever the saved list says.
 * Fixed: godmode/call with no input, or with {}, failed for abilities whose input is an object ("input is not of type object"). An empty input is now passed as an empty object unless the ability's schema has a default.
@@ -146,13 +149,3 @@ The site lost count of its off-site log, usually because a request timed out aft
 * Unchanged: the off-site log. When it is set up, every change is still recorded off-site before it runs, and refused if it cannot be.
 * Removed: the Activity tab, which showed the on-site log.
 * Upgrading: the two old options (godmode_audit_log and godmode_audit_seq) are deleted on first load. No action needed.
-
-= 0.8.8 =
-* Changed: readme changelog shortened to the three latest releases, with older entries on GitHub. One third-party hook (AI Engine's tool filter) annotated. No behavior change.
-
-= 0.8.6 =
-* Added: under AI Engine, the tool drawer now hides AI Engine's own tools too. wp-find and wp-call reach them, running each one through AI Engine's own call path, so its access level, read-only connections, approvals, undo history and MCP logs all apply as for a direct call. Measured on a test site running AI Engine Pro: 36 tools listed instead of 162.
-* Changed: AI Engine's own tools follow the same ticks on the Tool Drawer tab, which now lists them. The shipped defaults keep AI Engine's ping, change list, undo, post list and post edit tools listed. If wp-call is switched off, the connection cannot use it (a read-only connection, for example) or AI Engine is set to drafts only, every AI Engine tool stays listed, as before.
-* Note: a site that saved its own drawer ticks under 0.8.5 keeps them, so AI Engine's own tools go in the drawer there unless ticked. Restore defaults or tick the ones you want listed.
-
-Older entries are in the GitHub release notes: https://github.com/johnpoz/ai-godmode/releases
