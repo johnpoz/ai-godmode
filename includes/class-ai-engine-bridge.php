@@ -154,6 +154,81 @@ final class Ai_Engine_Bridge {
 	}
 
 	/**
+	 * Names in AI Engine's tool list for this connection, as a set. Null
+	 * outside an AI Engine call or when the list cannot be read. This is the
+	 * list before the drawer prunes it, so it reflects AI Engine's own
+	 * decisions only (its role filter, read-only grants, and from 3.9.10 its
+	 * Beast Mode switch for code execution).
+	 *
+	 * @return array<string,bool>|null
+	 */
+	public static function listed_names(): ?array {
+		$tools = self::tools();
+		if ( null === $tools ) {
+			return null;
+		}
+		$names = array();
+		foreach ( $tools as $tool ) {
+			if ( is_array( $tool ) && isset( $tool['name'] ) ) {
+				$names[ (string) $tool['name'] ] = true;
+			}
+		}
+		return $names;
+	}
+
+	/**
+	 * Whether AI Engine counts a call to one of its tools as read-only: its
+	 * own is_write_call() when there is one, otherwise the tool's
+	 * readOnlyHint. Null when neither can be read (callers treat that as a
+	 * write).
+	 */
+	public static function is_read_only( string $tool, array $args ): ?bool {
+		if ( ! self::in_call() ) {
+			return null;
+		}
+		try {
+			if ( method_exists( self::$server, 'is_write_call' ) ) {
+				return ! self::$server->is_write_call( $tool, $args );
+			}
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+		foreach ( (array) self::tools() as $def ) {
+			if ( is_array( $def ) && $tool === (string) ( $def['name'] ?? '' ) ) {
+				$hint = $def['annotations']['readOnlyHint'] ?? null;
+				return is_bool( $hint ) ? $hint : null;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Drop the undo journal entry AI Engine opened for the tool it is
+	 * serving. Used when a door (call or wp-call) turned out to run only a
+	 * read: without this AI Engine saves an empty "cannot be undone" change,
+	 * which mcp_undo_change "last" would then pick ahead of the real last
+	 * change. Does nothing when AI Engine's journal is not the shape known.
+	 */
+	public static function forget_pending_journal(): void {
+		$undo = 'Meow_MWAI_Labs_MCP_Undo';
+		if ( ! self::in_call() || ! class_exists( $undo ) || ! property_exists( $undo, 'pending' ) ) {
+			return;
+		}
+		try {
+			$clear = \Closure::bind(
+				static function () {
+					self::$pending = null;
+				},
+				null,
+				$undo
+			);
+			$clear();
+		} catch ( \Throwable $e ) {
+			return;
+		}
+	}
+
+	/**
 	 * Run one of AI Engine's tools through its own execute_tool(). Returns
 	 * AI Engine's JSON-RPC reply, or null outside an AI Engine call.
 	 *

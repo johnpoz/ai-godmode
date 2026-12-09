@@ -5,8 +5,8 @@
  * treats any WP_Error from a configured sink as "the log is unavailable" and
  * refuses mutations unless the caller passes acknowledge_unlogged.
  *
- * Shipped implementations: Ring_Buffer_Sink (local, always configured) and
- * Cloudflare_Sink (remote, stub in 0.1.0, not configured until provisioned).
+ * Shipped implementation: Cloudflare_Sink (remote, not configured until
+ * provisioned). The local Ring_Buffer_Sink was removed in 0.8.9.
  *
  * @package AIGodmode
  */

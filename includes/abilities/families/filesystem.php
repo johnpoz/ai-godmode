@@ -134,7 +134,7 @@ final class Fs_Search extends Base {
 		return self::make(
 			'filesystem',
 			'Search Files',
-			'Search file contents under a directory for a substring or regex. Returns matching lines (scrubbed) with file and line number. Skips files over 2 MB and binary-looking files; files that cannot be scrubbed are listed in unscrubbable, never searched raw.',
+			'Search file contents under a directory, or in one file, for a substring or regex. Returns matching lines (scrubbed) with file and line number. Skips files over 2 MB and binary-looking files; files that cannot be scrubbed are listed in unscrubbable, never searched raw.',
 			self::obj( array( 'path' => self::str( 1024 ), 'query' => self::str( 500, 1 ), 'regex' => self::bool( false ), 'extensions' => self::list_of( self::str( 16 ) ), 'max_results' => self::int( 1, 1000, 200 ), 'max_files' => self::int( 1, 20000, 5000 ) ), array( 'query' ) ),
 			self::obj( array( 'matches' => self::list_of( self::map() ), 'count' => array( 'type' => 'integer' ), 'files_scanned' => array( 'type' => 'integer' ), 'truncated' => self::bool(), 'unscrubbable' => self::list_of( self::str() ) ), array( 'matches', 'count', 'files_scanned', 'truncated' ) ),
 			false
@@ -157,7 +157,16 @@ final class Fs_Search extends Base {
 		$matches   = array();
 		$scanned   = 0;
 		$truncated = false;
-		$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $abs, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD );
+		// A path naming one file searches that file (0.9.0); a directory is
+		// walked as before. The extension filter applies only to a walk.
+		$single = is_file( $abs );
+		if ( $single ) {
+			$it = array( new \SplFileInfo( $abs ) );
+		} elseif ( is_dir( $abs ) ) {
+			$it = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $abs, \FilesystemIterator::SKIP_DOTS ), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD );
+		} else {
+			return self::err( 'godmode_fs_not_found', Paths::display( $abs ) . ' is neither a file nor a directory.', 404 );
+		}
 		foreach ( $it as $file ) {
 			if ( $scanned >= $max_files || count( $matches ) >= $max_res ) {
 				$truncated = true;
@@ -166,7 +175,7 @@ final class Fs_Search extends Base {
 			if ( ! $file->isFile() || $file->getSize() > 2097152 ) {
 				continue;
 			}
-			if ( $exts && ! in_array( strtolower( $file->getExtension() ), $exts, true ) ) {
+			if ( ! $single && $exts && ! in_array( strtolower( $file->getExtension() ), $exts, true ) ) {
 				continue;
 			}
 			$scanned++;

@@ -39,6 +39,7 @@ final class Plugin {
 	// to exist.
 	// -----------------------------------------------------------------------
 	public function boot(): void {
+		self::maybe_upgrade();
 		$this->audit->hooks();
 		$this->registrar->hooks();
 		if ( is_admin() ) {
@@ -88,11 +89,30 @@ final class Plugin {
 	}
 
 	// -----------------------------------------------------------------------
+	// Section: Upgrade. Runs once per new version, keyed on an autoloaded
+	// option, so an ordinary request pays nothing.
+	//
+	// 0.8.9 removed the on-site log. Its two options were rewritten on every
+	// call and snapshotted by Easy MCP AI's change log; delete them once.
+	// -----------------------------------------------------------------------
+	public const OPT_VERSION = 'godmode_version';
+
+	public static function maybe_upgrade(): void {
+		if ( GODMODE_VERSION === get_option( self::OPT_VERSION, '' ) ) {
+			return;
+		}
+		delete_option( 'godmode_audit_log' );
+		delete_option( 'godmode_audit_seq' );
+		update_option( self::OPT_VERSION, GODMODE_VERSION, true );
+	}
+
+	// -----------------------------------------------------------------------
 	// Section: Activation. Seeds defaults only when absent so a reinstall never
 	// silently re-arms. Everything starts off.
 	// -----------------------------------------------------------------------
 	public static function activate(): void {
 		Settings::seed_defaults();
+		self::maybe_upgrade();
 		$audit = new Audit( new Settings() );
 		$audit->write_event( 'plugin_activated', array( 'version' => GODMODE_VERSION ) );
 	}

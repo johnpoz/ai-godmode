@@ -106,9 +106,10 @@ final class Surface {
 				$map[ $name ] = true;
 			}
 		}
-		// The drawer's own doors can never be put in the drawer.
-		foreach ( self::door_tools() as $door ) {
-			$map[ $door ] = true;
+		// The drawer's own doors, and the server tools that connectors probe
+		// for, can never be put in the drawer.
+		foreach ( self::pinned_tools() as $pinned ) {
+			$map[ $pinned ] = true;
 		}
 		return $map;
 	}
@@ -164,6 +165,22 @@ final class Surface {
 			self::GODMODE_PREFIX . 'wp_find',
 			self::GODMODE_PREFIX . 'wp_call',
 		);
+	}
+
+	/**
+	 * AI Engine's own change tools. Connect WP (Meow Apps' relay) looks for
+	 * them in the site's tools/list before it will call them, and refuses
+	 * with "needs a more recent AI Engine" when they are missing, so hiding
+	 * them in the drawer breaks undo through the relay (found 2026-12-08).
+	 * They are small; they stay listed whatever the saved list says.
+	 */
+	public static function relay_probed_tools(): array {
+		return array( 'mcp_ping', 'mcp_list_changes', 'mcp_undo_change' );
+	}
+
+	/** Tools that are always listed in compact mode and cannot be unticked. */
+	public static function pinned_tools(): array {
+		return array_merge( self::door_tools(), self::relay_probed_tools() );
 	}
 
 	/**

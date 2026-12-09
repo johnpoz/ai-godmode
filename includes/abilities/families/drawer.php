@@ -82,7 +82,7 @@ final class Find extends Base {
 		return self::make(
 			'drawer',
 			'Find Ability',
-			'The listed tools are a partial set. Search every AI Godmode ability, listed or not, by words (for example "cron", "user create", "zip"). Returns name, purpose, READ or WRITE, whether its switch is on, and the input schema to pass to godmode/call. An empty query lists the whole drawer by family. Search here before saying something cannot be done.',
+			'The listed tools are a partial set. Search every AI Godmode ability, and other plugins\' abilities, listed or not, by words (for example "cron", "user create", "zip"). Returns name, purpose, READ or WRITE, whether its switch is on, and the input schema to pass to godmode/call. An empty query lists the whole drawer by family. Search here before saying something cannot be done.',
 			self::obj(
 				array(
 					'query' => self::str( 200 ),
@@ -105,22 +105,29 @@ final class Find extends Base {
 		$query   = trim( (string) ( $input['query'] ?? '' ) );
 		$surface = new \AIGodmode\Surface( $plugin->settings, $plugin->registrar );
 		$always  = $surface->always_loaded();
+		// Under AI Engine, "listed" means what AI Engine itself lists for
+		// this connection, not only this plugin's own ticks (0.9.0): AI
+		// Engine can leave an ability out (run-php without its Beast Mode,
+		// for one). An ability left out is still reachable through
+		// godmode/call; this plugin's own switches decide (John, 2026-12-09).
+		$aie     = \AIGodmode\Ai_Engine_Bridge::in_call() ? \AIGodmode\Ai_Engine_Bridge::listed_names() : null;
 		$matches = array();
 		$index   = array();
 		foreach ( $plugin->registrar->classes() as $name => $class ) {
-			$def    = $class::definition();
-			$family = $class::family();
-			$tool   = \AIGodmode\Surface::tool_name_for_ability( $name );
-			$listed = $surface->is_loaded( $tool, $always );
+			$def     = $class::definition();
+			$family  = $class::family();
+			$tool    = \AIGodmode\Surface::tool_name_for_ability( $name );
+			$in_aie  = null === $aie || isset( $aie[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] );
+			$listed  = $in_aie && $surface->is_loaded( $tool, $always );
 			$index[ $family ][] = $name . ( $listed ? ' (listed)' : '' );
-			if ( '' === $query ) {
+			if ( '' === $query || count( $matches ) >= self::MAX_RESULTS ) {
 				continue;
 			}
 			$hay = $name . ' ' . $family . ' ' . (string) $def['label'] . ' ' . (string) $def['description'];
 			if ( ! self::matches( $query, $hay ) ) {
 				continue;
 			}
-			$matches[] = array(
+			$row = array(
 				'name'         => $name,
 				'family'       => $family,
 				'kind'         => $class::is_mutation() ? 'WRITE' : 'READ',
@@ -129,9 +136,36 @@ final class Find extends Base {
 				'purpose'      => self::purpose( (string) $def['description'] ),
 				'input_schema' => $def['input_schema'] ?? null,
 			);
-			if ( count( $matches ) >= self::MAX_RESULTS ) {
-				break;
+			if ( ! $in_aie && $plugin->settings->is_active( $name ) ) {
+				$row['note'] = 'AI Engine does not list this ability directly; run it through godmode/call.';
 			}
+			$matches[] = $row;
+		}
+		// Other plugins' abilities (0.9.0): the same answer, so the AI has
+		// their input schemas instead of guessing.
+		foreach ( self::foreign_abilities() as $name => $ability ) {
+			$tool   = \AIGodmode\Surface::tool_name_for_ability( $name );
+			$listed = ( null === $aie || isset( $aie[ \AIGodmode\Surface::ai_engine_tool_name( $name ) ] ) ) && $surface->is_loaded( $tool, $always );
+			$ns     = (string) strtok( $name, '/' );
+			$index[ 'other: ' . $ns ][] = $name . ( $listed ? ' (listed)' : '' );
+			if ( '' === $query || count( $matches ) >= self::MAX_RESULTS ) {
+				continue;
+			}
+			$label = method_exists( $ability, 'get_label' ) ? (string) $ability->get_label() : '';
+			$desc  = method_exists( $ability, 'get_description' ) ? (string) $ability->get_description() : '';
+			if ( ! self::matches( $query, $name . ' ' . $label . ' ' . $desc ) ) {
+				continue;
+			}
+			$meta      = method_exists( $ability, 'get_meta' ) ? (array) $ability->get_meta() : array();
+			$matches[] = array(
+				'name'         => $name,
+				'family'       => 'other: ' . $ns,
+				'kind'         => true === ( $meta['annotations']['readonly'] ?? null ) ? 'READ' : 'WRITE',
+				'switch'       => 'on',
+				'listed'       => $listed,
+				'purpose'      => self::purpose( $desc ),
+				'input_schema' => method_exists( $ability, 'get_input_schema' ) ? $ability->get_input_schema() : null,
+			);
 		}
 		ksort( $index );
 		$lines = array();
@@ -140,12 +174,43 @@ final class Find extends Base {
 			$lines[] = $family . ': ' . implode( ', ', $names );
 		}
 		$note = '' === $query
-			? 'Every ability by family. "(listed)" ones are already tools you hold; the rest run through godmode/call with the name and an input object. A switched-off ability refuses until an administrator turns it on.'
+			? 'Every ability by family, other plugins\' last. "(listed)" ones are already tools you hold; the rest run through godmode/call with the name and an input object. A switched-off ability refuses until an administrator turns it on.'
 			: ( empty( $matches ) ? 'No ability matched. Try fewer or different words, or an empty query to see the whole index.' : 'Run a match with godmode/call: name plus an input object matching input_schema. Listed ones can also be called directly.' );
 		$out = array( 'matches' => $matches, 'note' => $note );
 		if ( '' === $query || empty( $matches ) ) {
 			$out['index'] = implode( '; ', $lines );
 		}
+		return $out;
+	}
+
+	/**
+	 * Other plugins' abilities an MCP server would publish (meta.mcp.public,
+	 * or meta.show_in_rest when that is not set: the rule AI Engine and the
+	 * MCP Adapter use), by name.
+	 *
+	 * @return array<string,object>
+	 */
+	public static function foreign_abilities(): array {
+		if ( ! function_exists( 'wp_get_abilities' ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( (array) wp_get_abilities() as $key => $ability ) {
+			if ( ! is_object( $ability ) ) {
+				continue;
+			}
+			$name = method_exists( $ability, 'get_name' ) ? (string) $ability->get_name() : (string) $key;
+			if ( '' === $name || 0 === strpos( $name, GODMODE_NAMESPACE . '/' ) ) {
+				continue;
+			}
+			$meta   = method_exists( $ability, 'get_meta' ) ? (array) $ability->get_meta() : array();
+			$public = $meta['mcp']['public'] ?? null;
+			if ( false === $public || ( true !== $public && empty( $meta['show_in_rest'] ) ) ) {
+				continue;
+			}
+			$out[ $name ] = $ability;
+		}
+		ksort( $out );
 		return $out;
 	}
 }
@@ -207,15 +272,64 @@ final class Call extends Base {
 				404
 			);
 		}
-		// Core substitutes the input schema default when nothing is passed, so
-		// an ability with no required input accepts null. Pass null for an
-		// empty object to keep that behaviour.
-		$exec_input = empty( $args ) ? null : $args;
-		$result     = $ability->execute( $exec_input );
+		// No connector refusal here: if anything allows an ability (this
+		// plugin's own switch, or the connector listing it), call runs it.
+		// John's decision, 2026-12-09, reversing 0.9.0's AI Engine rule.
+		$result = $ability->execute( self::empty_input_for( $ability, $args ) );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
+		// A read through this door leaves no change in AI Engine's undo
+		// journal (it journals call as a write, which it is in general).
+		if ( \AIGodmode\Ai_Engine_Bridge::in_call() && self::target_is_read_only( $name ) ) {
+			\AIGodmode\Ai_Engine_Bridge::forget_pending_journal();
+		}
 		return array( 'name' => $name, 'result' => $result );
+	}
+
+	/**
+	 * The input to hand core for the arguments given. Non-empty arguments go
+	 * as they are. Empty ones (none, {} or []) go as null when the schema has
+	 * a default, which core substitutes, and otherwise as an empty array when
+	 * the schema wants an object: core accepts an empty array as an object
+	 * but rejects null ("input is not of type object", found 2026-12-08 with
+	 * ai-scratchpad/bootstrap).
+	 *
+	 * @param object $ability The ability to run.
+	 * @param array  $args    Arguments as received.
+	 * @return array|null
+	 */
+	public static function empty_input_for( $ability, array $args ): ?array {
+		if ( ! empty( $args ) ) {
+			return $args;
+		}
+		$schema = is_object( $ability ) && method_exists( $ability, 'get_input_schema' ) ? (array) $ability->get_input_schema() : array();
+		if ( empty( $schema ) || array_key_exists( 'default', $schema ) ) {
+			return null;
+		}
+		$type = $schema['type'] ?? null;
+		return 'object' === $type || ( is_array( $type ) && in_array( 'object', $type, true ) ) ? array() : null;
+	}
+
+	/**
+	 * Whether running this ability only reads: this plugin's READ abilities,
+	 * and other plugins' abilities annotated readonly. Anything unknown is a
+	 * write.
+	 */
+	public static function target_is_read_only( string $name ): bool {
+		$classes = \AIGodmode\Plugin::instance()->registrar->classes();
+		if ( isset( $classes[ $name ] ) ) {
+			return ! $classes[ $name ]::is_mutation();
+		}
+		if ( 0 === strpos( $name, GODMODE_NAMESPACE . '/' ) || ! function_exists( 'wp_get_ability' ) ) {
+			return false;
+		}
+		$ability = wp_get_ability( $name );
+		if ( ! is_object( $ability ) || ! method_exists( $ability, 'get_meta' ) ) {
+			return false;
+		}
+		$meta = (array) $ability->get_meta();
+		return true === ( $meta['annotations']['readonly'] ?? null );
 	}
 
 	/** Up to five registered names sharing words with the one asked for. */
@@ -446,6 +560,29 @@ final class Wp_Call extends Base {
 			return array( 'name' => $name, 'result' => $result['structuredContent'] );
 		}
 		return array( 'name' => $name, 'result' => is_array( $result ) ? self::text_of( $result ) : $result );
+	}
+
+	/**
+	 * Whether the named server tool only reads, by the server's own account:
+	 * AI Engine's is_write_call() or readOnlyHint, Easy MCP AI's readOnlyHint.
+	 * Anything unknown is a write.
+	 */
+	public static function tool_is_read_only( string $name, array $args ): bool {
+		if ( '' === $name || \AIGodmode\Surface::is_godmode_tool( $name ) ) {
+			return false;
+		}
+		if ( \AIGodmode\Ai_Engine_Bridge::in_call() ) {
+			return true === \AIGodmode\Ai_Engine_Bridge::is_read_only( $name, $args );
+		}
+		if ( ! self::easy_mcp_available() ) {
+			return false;
+		}
+		foreach ( self::site_tool_definitions() as $def ) {
+			if ( is_array( $def ) && $name === (string) ( $def['name'] ?? '' ) ) {
+				return true === ( $def['annotations']['readOnlyHint'] ?? null );
+			}
+		}
+		return false;
 	}
 
 	/**
