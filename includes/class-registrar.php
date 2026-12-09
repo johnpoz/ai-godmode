@@ -309,11 +309,14 @@ final class Registrar {
 				if ( is_wp_error( $intent ) ) {
 					$ack = is_array( $input ) && ! empty( $input['acknowledge_unlogged'] );
 					if ( ! $ack ) {
-						return new \WP_Error(
-							'godmode_audit_unavailable',
-							'Refused: the audit log could not record this action before execution (' . $intent->get_error_message() . '). Investigate the audit sink, or re-run with acknowledge_unlogged set to true to proceed without an off-site record. The override itself is logged.',
-							array( 'status' => 503 )
-						);
+						// The AI reading this cannot fix the log itself; a person
+						// can. Say exactly what to ask for, and do not dangle the
+						// override as the easy way out (0.8.7, after 2026-11-30).
+						$why     = $intent->get_error_message();
+						$message = false !== strpos( $why, Cloudflare_Sink::HUMAN_RECOVERY )
+							? 'Refused: ' . $why
+							: 'Refused: the audit log could not record this action before execution (' . $why . '). Tell a human administrator: in wp-admin, Settings, then AI Godmode, the Off-site Log tab shows the reason, and once it is fixed, "Send a heartbeat now" on the Maintenance tab confirms the log records again. Re-run with acknowledge_unlogged set to true only if the human tells you to; that override is itself logged.';
+						return new \WP_Error( 'godmode_audit_unavailable', $message, array( 'status' => 503 ) );
 					}
 					$this->audit->write_gap_marker( $name, $intent );
 				}

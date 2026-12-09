@@ -1,7 +1,7 @@
 <?php
 /**
  * Uninstall cleanup. Removes every option the plugin created, including the
- * local audit buffer. The off-site log (when provisioned) is untouched by
+ * local audit log options of 0.8.8 and earlier. The off-site log (when provisioned) is untouched by
  * design: the site cannot delete it.
  *
  * @package AIGodmode
@@ -11,7 +11,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-foreach ( array( 'godmode_armed', 'godmode_enabled_abilities', 'godmode_settings', 'godmode_audit_log', 'godmode_audit_seq' ) as $godmode_option ) {
+foreach ( array( 'godmode_armed', 'godmode_enabled_abilities', 'godmode_settings', 'godmode_audit_log', 'godmode_audit_seq', 'godmode_cf_chain', 'godmode_version' ) as $godmode_option ) {
 	delete_option( $godmode_option );
 }
 

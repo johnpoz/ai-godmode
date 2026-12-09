@@ -44,7 +44,6 @@ final class Settings {
 		return array(
 			'mcp_bridge'      => false,
 			'sink'            => 'local',
-			'ring_buffer_max' => 200,
 
 			// Off-site audit log. Empty until provisioned. The site stores the
 			// endpoint and an append-only ingest key, and deliberately never
@@ -75,8 +74,10 @@ final class Settings {
 			'cf_kv_namespace'   => '',
 			'cf_archives'       => array(),
 
-			// The off-site chain, numbered separately from the local buffer so
-			// that a gap in it means a missing record and nothing else.
+			// Legacy home of the off-site chain position. Read once by
+			// Cloudflare_Sink to seed godmode_cf_chain on upgrade from 0.8.6
+			// or earlier, and never written again: a counter kept inside this
+			// shared option could be rolled back by any settings save.
 			'cf_seq'            => 0,
 			'cf_last_hash'      => '',
 		);
@@ -139,10 +140,31 @@ final class Settings {
 		return array_key_exists( $key, $all ) ? $all[ $key ] : $default;
 	}
 
+	/**
+	 * Change one key. The option is read fresh from the database, under a
+	 * lock, immediately before it is written.
+	 *
+	 * Until 0.8.7 this wrote back the copy WordPress had cached at the first
+	 * read in the request. In a long request that copy could be minutes old,
+	 * so saving any one setting silently put every other setting back to how
+	 * it was when the request began. That is how the off-site sequence number
+	 * went backwards on 2026-11-30, and it could equally have undone a key
+	 * rotation. The sequence number no longer lives here (see Cloudflare_Sink),
+	 * and this method no longer writes stale values.
+	 */
 	public function set( string $key, $value ): void {
-		$all = get_option( self::OPT_SETTINGS, array() );
-		$all = is_array( $all ) ? $all : array();
-		$all[ $key ] = $value;
-		update_option( self::OPT_SETTINGS, $all, false );
+		$write = static function () use ( $key, $value ): bool {
+			wp_cache_delete( self::OPT_SETTINGS, 'options' );
+			$all = get_option( self::OPT_SETTINGS, array() );
+			$all = is_array( $all ) ? $all : array();
+			$all[ $key ] = $value;
+			update_option( self::OPT_SETTINGS, $all, false );
+			return true;
+		};
+		// A setting that could not wait for the lock is still saved, from a
+		// fresh read: losing the save would be worse than the small window.
+		if ( true !== Lock::run( 'settings', $write, 10 ) ) {
+			$write();
+		}
 	}
 }

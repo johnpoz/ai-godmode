@@ -308,6 +308,10 @@ final class Help_Admin {
 			<li><strong><?php esc_html_e( 'Somebody deliberately broke the recording.', 'ai-godmode' ); ?></strong> <?php esc_html_e( 'The least likely and the reason all of this exists. Breaking the log is exactly what you would do first if you wanted to work unobserved.', 'ai-godmode' ); ?></li>
 		</ol>
 
+		<h4><?php esc_html_e( 'When it says its next numbers are already taken', 'ai-godmode' ); ?></h4>
+		<p><?php esc_html_e( 'Every record in the off-site log has a number, and the log will never overwrite one. If this site loses count (a request that timed out after its record was stored, or a database restored from a backup), the next numbers it tries are already taken. The plugin skips past them on its own and writes a resync record saying which numbers it skipped and why. If it has to skip more than it is allowed to on its own, every change is refused until a person steps in.', 'ai-godmode' ); ?></p>
+		<p><?php esc_html_e( 'To unstick it: open the Maintenance tab and press Send a heartbeat now. If it shows an error, press it again until it says the heartbeat was written to the off-site log. Each press can skip past up to a thousand taken numbers. Nothing is deleted or rewritten; the chain viewer will show one broken link where the site skipped, and the resync record next to it explains it.', 'ai-godmode' ); ?></p>
+
 		<h4><?php esc_html_e( 'How to fix it', 'ai-godmode' ); ?></h4>
 		<p><?php esc_html_e( 'Go to the Maintenance tab and rotate this site\'s keys. You will need a fresh Cloudflare API token, and there is a direct link to the page that creates one. Rotation issues a new ingest key and a new viewer key for this site, leaves every other site alone, and does not touch a single existing record.', 'ai-godmode' ); ?></p>
 		<p><?php esc_html_e( 'Then press Send a heartbeat now to prove the whole path works again. The banner clears as soon as one record gets through.', 'ai-godmode' ); ?></p>
@@ -321,7 +325,7 @@ final class Help_Admin {
 		?>
 		<h3 id="acknowledge-unlogged"><?php esc_html_e( 'acknowledge_unlogged', 'ai-godmode' ); ?></h3>
 		<p><?php esc_html_e( 'When the log cannot record a change, the change is refused and the error explains why. Sometimes you genuinely need to proceed anyway, often to fix the very thing that broke the logging.', 'ai-godmode' ); ?></p>
-		<p><?php esc_html_e( 'For that, an AI agent can re-run the same action with acknowledge_unlogged set. The action then runs, and the fact that it ran unobserved is written into the local log as a gap marker and pushed off-site when the connection returns.', 'ai-godmode' ); ?></p>
+		<p><?php esc_html_e( 'For that, an AI agent can re-run the same action with acknowledge_unlogged set. The action then runs, and a gap marker saying it ran unobserved is sent to the off-site log, where it lands if the failure has passed.', 'ai-godmode' ); ?></p>
 		<div class="godmode-callout">
 			<p><?php esc_html_e( 'This is deliberately awkward. It is an option the assistant does not normally pass, so it cannot be used by accident or slipped in as a default. Every use leaves a mark saying a gap was created on purpose, and an audit trail full of those marks is itself a finding.', 'ai-godmode' ); ?></p>
 		</div>

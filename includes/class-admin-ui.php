@@ -25,7 +25,6 @@ final class Admin_UI {
 		return array(
 			'abilities'   => __( 'Abilities', 'ai-godmode' ),
 			'drawer'      => __( 'Tool Drawer', 'ai-godmode' ),
-			'activity'    => __( 'Activity', 'ai-godmode' ),
 			'offsite'     => __( 'Off-site Log', 'ai-godmode' ),
 			'maintenance' => __( 'Maintenance', 'ai-godmode' ),
 			'help'        => __( 'Help', 'ai-godmode' ),

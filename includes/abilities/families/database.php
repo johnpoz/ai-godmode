@@ -80,7 +80,7 @@ final class Db_Query_Read extends Base {
 		return self::make(
 			'database',
 			'Query (read)',
-			'Run one SELECT, SHOW, DESCRIBE or EXPLAIN statement. Rows are capped by SQL (default 100, max 1000): a missing LIMIT is added, a larger one is refused. Locking reads, SLEEP, BENCHMARK, LOAD_FILE and the system schemas are refused. Password hashes, denylisted option or meta values, secret keys inside serialized values and hash-shaped cells are scrubbed.',
+			'Run one SELECT, SHOW, DESCRIBE or EXPLAIN statement. Rows are capped by SQL (default 100, max 1000): a missing LIMIT is added, a larger one is refused. Locking reads, SLEEP, BENCHMARK, LOAD_FILE and the system schemas are refused. Statements naming godmode_ options are refused. Password hashes, denylisted option or meta values, secret keys inside serialized values or fragments, and hash-shaped cells are scrubbed.',
 			self::obj( array( 'sql' => self::str( 20000, 6 ), 'limit' => self::int( 1, 1000, 100 ) ), array( 'sql' ) ),
 			self::obj( array( 'rows' => self::list_of( self::map() ), 'count' => array( 'type' => 'integer' ), 'capped' => self::bool(), 'columns' => self::list_of( self::str() ) ), array( 'rows', 'count', 'capped', 'columns' ) ),
 			false
@@ -121,6 +121,12 @@ final class Db_Query_Read extends Base {
 		}
 		if ( preg_match( '/\bEXPLAIN\s+ANALYZE\b|\bFOR\s+UPDATE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b|\b(SLEEP|BENCHMARK|LOAD_FILE)\s*\(/i', $check ) ) {
 			return self::err( 'godmode_db_refused', 'Locking reads, EXPLAIN ANALYZE, SLEEP, BENCHMARK and LOAD_FILE are refused through db-query-read.' );
+		}
+		// The plugin's own options hold the off-site ingest key and the audit
+		// bookkeeping. db-query-write has always refused to name them; from
+		// 0.8.7 reads refuse too, as the second line behind the scrubber.
+		if ( false !== stripos( $sql, 'godmode_' ) ) {
+			return self::err( 'godmode_self_protect', 'AI Godmode will not read its own godmode_ options through SQL. The Off-site Log and Maintenance tabs show their state.', 403 );
 		}
 		if ( preg_match( '/\b(information_schema|performance_schema)\b|\bmysql\s*\./i', $check ) ) {
 			return self::err( 'godmode_db_refused', 'The information_schema, performance_schema and mysql schemas are refused. Use db-list-tables and db-describe-table.' );
@@ -223,7 +229,8 @@ final class Db_Query_Write extends Base {
 				$keep = array( 0 );
 			}
 			$marks = implode( ',', array_fill( 0, count( $keep ), '%d' ) );
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id NOT IN ({$marks})", array_merge( array( $wpdb->esc_like( 'godmode_' ) . '%' ), $keep ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $marks is a list of %d placeholders built from count(); the values travel through prepare().
+			$spare = implode( ',', array_fill( 0, count( self::bookkeeping() ), '%s' ) );
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND option_id NOT IN ({$marks}) AND option_name NOT IN ({$spare})", array_merge( array( $wpdb->esc_like( 'godmode_' ) . '%' ), $keep, self::bookkeeping() ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $marks and $spare are placeholder lists built from count(); the values travel through prepare().
 			wp_cache_flush();
 			return self::err( 'godmode_self_protect', sprintf( 'The statement changed AI Godmode\'s own godmode_ options; they were %s. Its other effects stand (%d rows affected).', $restored ? 'restored' : 'NOT all restored: check the settings screen', $affected ), 403 );
 		}
@@ -236,9 +243,27 @@ final class Db_Query_Write extends Base {
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_id, option_name, option_value, autoload FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like( 'godmode_' ) . '%' ), ARRAY_A );
 		$out  = array();
 		foreach ( (array) $rows as $r ) {
+			if ( in_array( $r['option_name'], self::bookkeeping(), true ) ) {
+				continue;
+			}
 			$out[ $r['option_name'] ] = $r;
 		}
 		return $out;
+	}
+
+	/**
+	 * The audit bookkeeping rows. Other requests write them all the time, so
+	 * they are left out of the snapshot: a different session logging a change
+	 * while this statement ran is not this statement changing them, and
+	 * restoring them would wind the audit counters back (one of the ways the
+	 * off-site counter went backwards on 2026-11-30). A statement naming them
+	 * is still refused, like any other godmode_ option.
+	 */
+	private static function bookkeeping(): array {
+		// Cloudflare_Sink::OPT_CHAIN by value so this family does not load the
+		// sink, plus the two options of the local log removed in 0.8.9, which
+		// the upgrade deletes.
+		return array( 'godmode_cf_chain', 'godmode_audit_log', 'godmode_audit_seq', 'godmode_version' );
 	}
 }
 

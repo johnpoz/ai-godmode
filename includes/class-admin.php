@@ -2,7 +2,7 @@
 /**
  * Settings > AI Godmode.
  *
- * A tabbed screen: Abilities, Off-site Log, Maintenance, Activity, Help. The
+ * A tabbed screen: Abilities, Tool Drawer, Off-site Log, Maintenance, Help. The
  * master arm switch sits above the tabs because it governs all of them and
  * should never be more than one glance away.
  *
@@ -104,11 +104,6 @@ final class Admin {
 				$this->settings->set_all_abilities( true, $safe );
 				$this->audit->write_event( 'safe_abilities_only', array( 'abilities' => $safe ) );
 				break;
-			case 'clear_log':
-				$tab = 'activity';
-				$this->audit->local_sink()->clear();
-				$this->audit->write_event( 'local_log_cleared' );
-				break;
 			case 'drawer_save':
 				$tab     = 'drawer';
 				$surface = new Surface( $this->settings, $this->registrar );
@@ -140,7 +135,7 @@ final class Admin {
 				}
 				$before = array_keys( $surface->always_loaded() );
 				sort( $before );
-				$after = array_values( array_unique( array_merge( $posted, Surface::door_tools() ) ) );
+				$after = array_values( array_unique( array_merge( $posted, Surface::pinned_tools() ) ) );
 				sort( $after );
 				if ( $after !== $before ) {
 					$surface->set_always_loaded( $posted );
@@ -212,9 +207,6 @@ final class Admin {
 				break;
 			case 'drawer':
 				$this->render_drawer();
-				break;
-			case 'activity':
-				$this->render_activity();
 				break;
 			case 'help':
 				( new Help_Admin() )->render();
@@ -482,7 +474,7 @@ final class Admin {
 			array( 'name' => 'mcp_undo_change', 'description' => 'Undo a change made through MCP.' ),
 		);
 		try {
-			$defs = array_merge( $defs, (array) apply_filters( 'mwai_mcp_tools', array() ) );
+			$defs = array_merge( $defs, (array) apply_filters( 'mwai_mcp_tools', array() ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- AI Engine's own tool filter, read so its tools show in the drawer.
 		} catch ( \Throwable $e ) {
 			return array();
 		}
@@ -493,7 +485,7 @@ final class Admin {
 				continue;
 			}
 			$seen[ $name ] = true;
-			$groups[ Surface::site_group( $name ) ][] = array( 'tool' => $name, 'desc' => (string) ( $def['description'] ?? '' ), 'door' => false );
+			$groups[ Surface::site_group( $name ) ][] = array( 'tool' => $name, 'desc' => (string) ( $def['description'] ?? '' ), 'door' => in_array( $name, Surface::relay_probed_tools(), true ) );
 		}
 		ksort( $groups );
 		$sections = array();
@@ -650,7 +642,7 @@ final class Admin {
 							<tr>
 								<td class="col-on">
 									<?php if ( $r['door'] ) : ?>
-										<input type="checkbox" checked disabled title="<?php esc_attr_e( 'The doors to the drawer are always listed.', 'ai-godmode' ); ?>">
+										<input type="checkbox" checked disabled title="<?php esc_attr_e( 'Always listed: the doors to the drawer, and the change tools that connectors check for.', 'ai-godmode' ); ?>">
 									<?php else : ?>
 										<input type="checkbox" class="godmode-tool" name="godmode_always[]" value="<?php echo esc_attr( $r['tool'] ); ?>" <?php checked( $on ); ?> title="<?php esc_attr_e( 'Ticked: sent to the AI with every message. Unticked: in the drawer, fetched on demand.', 'ai-godmode' ); ?>">
 										<?php if ( 'foreign' === $sec['kind'] ) : ?>
@@ -715,67 +707,6 @@ final class Admin {
 			});
 		})();
 		</script>
-		<?php
-		echo Admin_UI::card_close(); // phpcs:ignore WordPress.Security.EscapeOutput
-	}
-
-	// -----------------------------------------------------------------------
-	// Section: Activity tab. The local buffer.
-	// -----------------------------------------------------------------------
-	private function render_activity(): void {
-		$log      = array_slice( array_reverse( $this->audit->local_sink()->all() ), 0, 100 );
-		$post_url = admin_url( 'admin-post.php' );
-
-		echo Admin_UI::card_open( __( 'Recent activity on this server', 'ai-godmode' ) ); // phpcs:ignore WordPress.Security.EscapeOutput
-		?>
-		<p class="godmode-lede">
-			<?php esc_html_e( 'The local record, kept in this site\'s own database. It covers reads as well as changes, which the off-site log deliberately does not, because only changes are worth a network round trip.', 'ai-godmode' ); ?>
-			<?php echo Admin_UI::help_tip( 'offsite-log', __( 'Why a local log is not enough on its own.', 'ai-godmode' ) ); // phpcs:ignore WordPress.Security.EscapeOutput ?>
-		</p>
-		<p class="godmode-lede">
-			<strong><?php esc_html_e( 'This one is not evidence.', 'ai-godmode' ); ?></strong>
-			<?php esc_html_e( 'It lives where this plugin can reach it, so anything able to do damage is also able to edit this list afterwards. The off-site log is the copy that counts.', 'ai-godmode' ); ?>
-		</p>
-
-		<table class="godmode-table" style="margin-top:14px">
-			<thead>
-				<tr>
-					<th style="width:64px"><?php esc_html_e( '#', 'ai-godmode' ); ?></th>
-					<th style="width:180px"><?php esc_html_e( 'Time (UTC)', 'ai-godmode' ); ?></th>
-					<th style="width:120px"><?php esc_html_e( 'Event', 'ai-godmode' ); ?></th>
-					<th><?php esc_html_e( 'Ability', 'ai-godmode' ); ?></th>
-					<th style="width:64px"><?php esc_html_e( 'User', 'ai-godmode' ); ?></th>
-				</tr>
-			</thead>
-			<tbody>
-			<?php if ( empty( $log ) ) : ?>
-				<tr><td colspan="5"><?php esc_html_e( 'Nothing recorded yet.', 'ai-godmode' ); ?></td></tr>
-			<?php endif; ?>
-			<?php foreach ( $log as $r ) : ?>
-				<tr>
-					<td><?php echo esc_html( (string) ( $r['seq'] ?? '' ) ); ?></td>
-					<td><?php echo esc_html( (string) ( $r['time'] ?? '' ) ); ?></td>
-					<td>
-						<?php echo esc_html( (string) ( $r['event'] ?? '' ) ); ?>
-						<?php if ( 'gap' === ( $r['event'] ?? '' ) ) : ?>
-							<a class="godmode-badge godmode-badge-warning" href="<?php echo esc_url( Admin_UI::help_url( 'acknowledge-unlogged' ) ); ?>"><?php esc_html_e( 'GAP', 'ai-godmode' ); ?></a>
-						<?php endif; ?>
-					</td>
-					<td><?php echo '' !== (string) ( $r['ability'] ?? '' ) ? '<code>' . esc_html( (string) $r['ability'] ) . '</code>' : '<span class="godmode-desc">' . esc_html__( 'plugin event', 'ai-godmode' ) . '</span>'; ?></td>
-					<td><?php echo esc_html( (string) ( $r['user_id'] ?? '' ) ); ?></td>
-				</tr>
-			<?php endforeach; ?>
-			</tbody>
-		</table>
-
-		<form method="post" action="<?php echo esc_url( $post_url ); ?>" style="margin-top:16px">
-			<?php wp_nonce_field( self::ACTION ); ?>
-			<input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
-			<button class="godmode-btn godmode-btn-light" name="godmode_command" value="clear_log"
-				onclick="return confirm('<?php echo esc_js( __( 'Clear the local buffer? The clearing is itself recorded as the first new entry, and nothing off-site is affected.', 'ai-godmode' ) ); ?>')">
-				<?php esc_html_e( 'Clear this list', 'ai-godmode' ); ?>
-			</button>
-		</form>
 		<?php
 		echo Admin_UI::card_close(); // phpcs:ignore WordPress.Security.EscapeOutput
 	}

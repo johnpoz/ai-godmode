@@ -70,6 +70,20 @@ This can save your token usage and speed up everything you do by 75% or more.
 - **Run PHP is total control.** None of the guardrails apply to it. Leave it off
   unless you need it.
 
+## If Your AI Says Changes Are Being Refused
+
+If the AI reports that the off-site log "already holds records" at this site's
+next numbers, the site lost count of its own log. It skips past taken numbers
+on its own, but if it can't:
+
+1. In wp-admin, open Settings, then AI Godmode, then the Maintenance tab.
+2. Click **Send a heartbeat now**.
+3. If it shows an error, click it again until it says the heartbeat was written
+   to the off-site log.
+4. Tell your AI to carry on.
+
+Nothing in the log is deleted or rewritten.
+
 ## Works With AI Scratchpad
 
 AI Godmode gives your AI the keys to the site.
